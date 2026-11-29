@@ -57,10 +57,10 @@ def analyseer(sheet):
     # Oef 2: voet-vloerhoek (+ = tenen omhoog, - = hiel omhoog)
     d["voet_vloer"] = hoek(d, "HEE", "TOE") - VOET_OFFSET
 
-    # Oef 3: enkelhoek. In stand is de hoek tibia-zool = TIBIA_STAND -> 0 graden.
-    # Dorsiflexie maakt de hoek tibia-zool kleiner -> positief teken.
+    # Oef 3: enkelhoek. Zool loodrecht op tibia (90 graden) = 0 graden (neutraal).
+    # Dorsiflexie maakt de hoek tibia-zool kleiner dan 90 -> positief teken.
     tibia_zool = hoek(d, "ANK", "KNE") - d["voet_vloer"]
-    d["enkel"] = TIBIA_STAND - tibia_zool
+    d["enkel"] = 90 - tibia_zool
 
     # Oef 1: initial contact = laagste punten van de hielmarker
     hiel = d["HEE_Z"].values
@@ -154,20 +154,20 @@ def figuur(kolom_of_markers, ylabel, bestand, rockers):
              plt.Line2D([], [], color="green", ls=":", label="FC")]
     if rockers:
         extra += [plt.Rectangle((0, 0), 1, 1, color=c, label=l) for c, l in
-                  zip(ROCKER_KLEUR, ["1e rocker", "2e rocker", "3e rocker"])]
+                  zip(ROCKER_KLEUR, ["1st rocker", "2nd rocker", "3rd rocker"])]
     lijnen = assen[0].get_legend_handles_labels()[0] if len(kolom_of_markers) > 1 else []
     fig.legend(handles=lijnen + extra, loc="upper center", ncols=6, frameon=False)
-    assen[-1].set_xlabel("Tijd (s)")
+    assen[-1].set_xlabel("Time (s)")
     fig.tight_layout(rect=(0, 0, 1, 0.96))
     fig.savefig(OUT / bestand, dpi=200)
     plt.close(fig)
 
 
-figuur([("HEE_Z", "hielmarker (RHEE)"), ("TOE_Z", "teenmarker (RTOE)")],
-       "Hoogte (mm)", "fig_oef1_contacten.png", rockers=False)
-figuur([("voet_vloer", "voet-vloerhoek")], "Voet-vloerhoek (°)",
+figuur([("HEE_Z", "heel marker (RHEE)"), ("TOE_Z", "toe marker (RTOE)")],
+       "Height (mm)", "fig_oef1_contacten.png", rockers=False)
+figuur([("voet_vloer", "foot-floor angle")], "Foot-floor angle (°)",
        "fig_oef2_voet_vloer.png", rockers=True)
-figuur([("enkel", "enkelhoek")], "Enkelhoek (°)  DF + / PF −",
+figuur([("enkel", "ankle angle")], "Ankle angle (°)  DF + / PF −",
        "fig_oef3_enkel.png", rockers=True)
 
 if __name__ == "__main__":

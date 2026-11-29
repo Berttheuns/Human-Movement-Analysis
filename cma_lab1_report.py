@@ -1,29 +1,62 @@
 """
-Maakt het Word-verslag CMA_Lab1_verslag_v2.docx.
-Eerst wordt cma_lab1_analysis.py uitgevoerd (import), daarna worden de
-figuren en getallen in het verslag gezet.
+Builds the Word report CMA_Lab1_report.docx (English).
+cma_lab1_analysis.py is run first (import); its figures and numbers are used here.
 """
+
+from xml.sax.saxutils import escape
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import parse_xml
 from docx.shared import Cm, Pt
 
 import cma_lab1_analysis as ana
 
-t = ana.tabel          # resultaten per stap
+t = ana.tabel          # results per step
 OUT = ana.OUT
 
 
 def g(x, d=1):
-    """Getal met komma als decimaalteken."""
-    return f"{x:.{d}f}".replace(".", ",").replace("-", "−")
+    return f"{x:.{d}f}".replace("-", "−")
 
 
-def gem(kolom, d=1):
-    """Gemiddelde ± standaardafwijking over alle stappen."""
-    return f"{g(t[kolom].mean(), d)} ± {g(t[kolom].std(), d)}"
+def avg(column, d=1):
+    """Mean ± standard deviation over all steps."""
+    return f"{g(t[column].mean(), d)} ± {g(t[column].std(), d)}"
 
 
+# ---------------------------------------------------------------- equations
+# Small helpers that write Word equations (OMML), so the formulas appear in
+# Word's own equation boxes.
+M = 'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"'
+
+
+def r(text, upright=False):
+    sty = '<m:rPr><m:sty m:val="p"/></m:rPr>' if upright else ""
+    return f'<m:r>{sty}<m:t xml:space="preserve">{escape(text)}</m:t></m:r>'
+
+
+def sub(base, index):
+    return f"<m:sSub><m:e>{r(base)}</m:e><m:sub>{r(index, True)}</m:sub></m:sSub>"
+
+
+def atan2(a, b):
+    return ('<m:func><m:fName>' + r("atan2", True) + '</m:fName><m:e>'
+            '<m:d><m:dPr><m:sepChr m:val=","/></m:dPr>'
+            f'<m:e>{a}</m:e><m:e>{b}</m:e></m:d></m:e></m:func>')
+
+
+def frac(num, den):
+    return f"<m:f><m:num>{num}</m:num><m:den>{den}</m:den></m:f>"
+
+
+def equation(content):
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p._p.append(parse_xml(f"<m:oMathPara {M}><m:oMath>{content}</m:oMath></m:oMathPara>"))
+
+
+# ---------------------------------------------------------------- layout helpers
 doc = Document()
 doc.styles["Normal"].font.name = "Calibri"
 doc.styles["Normal"].font.size = Pt(11)
@@ -31,355 +64,366 @@ for s in doc.sections:
     s.left_margin = s.right_margin = Cm(2.2)
 
 
-def tekst(*alineas):
-    for a in alineas:
-        p = doc.add_paragraph(a)
-        p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+def text(*paragraphs):
+    for a in paragraphs:
+        doc.add_paragraph(a).alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
 
 
-def opsomming(*punten):
-    for p in punten:
-        doc.add_paragraph(p, style="List Bullet")
+def bullets(*items):
+    for i in items:
+        doc.add_paragraph(i, style="List Bullet")
 
 
-def figuur(bestand, onderschrift):
-    doc.add_picture(str(OUT / bestand), width=Cm(16))
+def figure(file, caption):
+    doc.add_picture(str(OUT / file), width=Cm(16))
     doc.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    r = p.add_run(onderschrift)
-    r.italic = True
-    r.font.size = Pt(9)
+    run = p.add_run(caption)
+    run.italic = True
+    run.font.size = Pt(9)
 
 
-def tabel(koppen, rijen, onderschrift):
+def table(headers, rows, caption):
     p = doc.add_paragraph()
-    r = p.add_run(onderschrift)
-    r.italic = True
-    r.font.size = Pt(9)
-    tb = doc.add_table(rows=1, cols=len(koppen))
+    run = p.add_run(caption)
+    run.italic = True
+    run.font.size = Pt(9)
+    tb = doc.add_table(rows=1, cols=len(headers))
     tb.style = "Light Grid Accent 1"
-    for i, k in enumerate(koppen):
-        tb.rows[0].cells[i].text = k
-    for rij in rijen:
-        cellen = tb.add_row().cells
-        for i, waarde in enumerate(rij):
-            cellen[i].text = str(waarde)
-    for rij in tb.rows:
-        for c in rij.cells:
+    for i, h in enumerate(headers):
+        tb.rows[0].cells[i].text = h
+    for row in rows:
+        cells = tb.add_row().cells
+        for i, v in enumerate(row):
+            cells[i].text = str(v)
+    for row in tb.rows:
+        for c in row.cells:
             for run in c.paragraphs[0].runs:
                 run.font.size = Pt(9)
     doc.add_paragraph()
 
 
 # ======================================================================
-titel = doc.add_paragraph()
-titel.alignment = WD_ALIGN_PARAGRAPH.CENTER
-r = titel.add_run("CMA Lab 1 – 2D-analyse van voet en enkel tijdens het wandelen")
-r.bold = True
-r.font.size = Pt(16)
-p = doc.add_paragraph("Groep L1G1 – Namen: ……………………………………")
+title = doc.add_paragraph()
+title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+run = title.add_run("CMA Lab 1 – 2D analysis of the foot and ankle during walking")
+run.bold = True
+run.font.size = Pt(16)
+p = doc.add_paragraph("Group L1G1 – Names: ……………………………………")
 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
 # ----------------------------------------------------------------------
-doc.add_heading("1. Meting en verwerking van de data", level=1)
-tekst(
-    "Op het rechterbeen werden vier markers geplaatst: RKNE op de laterale femurcondyl "
-    "(geschatte flexie-extensie-as van de knie), RANK op de laterale malleolus, RHEE op "
-    "de achterkant van de calcaneus (ongeveer 1,5 cm boven de grond) en RTOE op de "
-    "voetrug ter hoogte van het midden van metatarsaal 2. Eerst werd een statische trial "
-    "opgenomen waarin de proefpersoon rechtop stond (L1G1A02), daarna drie looptrials "
-    "(L1G1A03, L1G1A04 en L1G1A05) waarin de proefpersoon in de richting van de "
-    "positieve Y-as wandelde.",
+doc.add_heading("1. Measurement and data processing", level=1)
+text(
+    "Four markers were placed on the right leg: RKNE on the lateral condyle of the knee "
+    "(estimated flexion/extension axis), RANK on the tip of the lateral malleolus, RHEE "
+    "on the most posterior mid-point of the calcaneus (about 1.5 cm above the floor) and "
+    "RTOE on the dorsum of the forefoot, midway along the 2nd metatarsal. First a static "
+    "trial was recorded with the subject standing upright (L1G1A02), followed by three "
+    "walking trials (L1G1A03, L1G1A04 and L1G1A05) in which the subject walked in the "
+    "positive Y direction.",
 
-    "Omdat de opdracht om een 2D-analyse in het sagittale vlak vraagt, gebruiken we "
-    "alleen de Y-coördinaat (voor-achter, de looprichting) en de Z-coördinaat "
-    "(verticaal). De X-coördinaat (links-rechts) wordt niet gebruikt. Alle "
-    "berekeningen gebeuren dus alsof we de proefpersoon van opzij filmen.",
+    "Since the assignment asks for a 2D analysis in the sagittal plane, only the "
+    "Y coordinate (anterior-posterior, walking direction) and the Z coordinate "
+    "(vertical) are used.",
 
-    "Markerdata bevatten altijd wat meetruis. Omdat we later snelheden en "
-    "versnellingen berekenen (afgeleiden), wordt die ruis versterkt. Daarom filteren we "
-    "eerst alle coördinaten met een laagdoorlaatfilter (Butterworth, 4e orde, 6 Hz). "
-    "Wandelbewegingen bevatten vrijwel geen informatie boven 6 Hz, dus de echte "
-    "beweging blijft behouden. Het filter wordt voor- en achterwaarts toegepast, zodat "
-    "de curves niet in de tijd verschuiven.",
-
-    "De samplefrequentie staat niet in het Excelbestand. We gingen uit van 100 Hz. "
-    f"Daarmee vinden we een stridetijd van {gem('stride_s', 2)} s en een stridelengte "
-    f"van {gem('stridelengte_m', 2)} m, wat een loopsnelheid van ongeveer "
-    f"{g(t['stridelengte_m'].mean() / t['stride_s'].mean(), 2)} m/s geeft. Dat is een "
-    "normale comfortabele wandelsnelheid, wat de aanname ondersteunt.",
-
-    "Elke looptrial bevat niet één, maar vier à vijf stappen van het rechterbeen. We "
-    "analyseren alle stappen waarvan zowel het begin (IC) als het einde (FC) van de "
-    f"stancefase in de opname valt. Dat zijn er {len(t)} in totaal.",
+    "Marker data always contain some measurement noise. Because velocities and "
+    "accelerations (derivatives) are calculated later, this noise is amplified. All "
+    "coordinates were therefore first filtered with a low-pass filter (4th-order "
+    "Butterworth, 6 Hz). Walking contains almost no information above 6 Hz, so the real "
+    "movement is preserved. The filter is applied forwards and backwards, so the curves "
+    "are not shifted in time. This filter setting was suggested by an AI assistant "
+    "(Anthropic) and checked against common practice in gait analysis.",
+)
+speeds = []
+rows = []
+for sheet, (d, _) in ana.resultaten.items():
+    duration = d["tijd"].iloc[-1]
+    distance = (d["KNE_Y"].iloc[-1] - d["KNE_Y"].iloc[0]) / 1000
+    speeds.append(distance / duration)
+    rows.append([sheet, g(duration, 2), g(distance, 2), g(distance / duration, 2)])
+text(
+    "The sampling frequency is not given in the Excel file; we assumed 100 Hz. With "
+    "this value we calculated, for each trial, the total recording time and the "
+    "distance travelled in the Y direction (displacement of the knee marker). This "
+    f"gives an average walking speed of {g(sum(speeds) / 3, 2)} m/s, which is a normal "
+    "comfortable walking speed and supports the assumption.",
+)
+table(["Trial", "Recording time (s)", "Distance in Y (m)", "Walking speed (m/s)"], rows,
+      "Table 1 – Recording time and distance travelled per trial (assuming 100 Hz).")
+text(
+    "Each walking trial contains not one but four to five steps of the right leg. All "
+    "steps for which both the start (IC) and the end (FC) of the stance phase lie "
+    f"within the recording were analysed, {len(t)} steps in total.",
 )
 
 # ----------------------------------------------------------------------
-doc.add_heading("2. Oefening 1 – Initial en final contact", level=1)
-doc.add_heading("Methode", level=2)
-tekst(
-    "Initial contact (IC) is het moment waarop de voet de grond raakt; bij normaal "
-    "wandelen is dat met de hiel. Final contact (FC) is het moment waarop de voet de "
-    "grond verlaat, met de tenen. Tussen IC en FC staat de voet op de grond "
-    "(stancefase), daarna volgt de zwaaifase (swing).",
+doc.add_heading("2. Exercise 1 – Initial and final contact", level=1)
+doc.add_heading("Method", level=2)
+text(
+    "Initial contact (IC) is the moment the foot touches the ground; in normal walking "
+    "this happens with the heel. Final contact (FC) is the moment the foot leaves the "
+    "ground with the toes. Between IC and FC the foot is on the ground (stance phase), "
+    "after which the swing phase follows.",
 
-    "IC: op het einde van de swing beweegt de hiel snel naar beneden. Zodra de hiel de "
-    "grond raakt, kan hij niet verder zakken. Het laagste punt van de hielmarker (RHEE) "
-    "nemen we daarom als IC. Om te vermijden dat kleine dipjes tijdens de stance ook als "
-    "IC worden gezien, tellen we een minimum enkel mee als de hiel in de 20 frames "
-    "ervoor minstens 1 cm hoger zat, dus echt aan het landen was.",
+    "IC: at the end of swing the heel moves down quickly. Once the heel touches the "
+    "ground it cannot go any lower, so the lowest point of the heel marker (RHEE) is "
+    "taken as IC. To prevent small dips during stance from being detected as IC, a "
+    "minimum only counts if the heel was at least 1 cm higher in the 20 frames before, "
+    "i.e. when the foot was really landing.",
 
-    "FC: hiervoor kunnen we niet gewoon wachten tot de teenmarker omhoog gaat. RTOE zit "
-    "op de voetrug en niet op de teentop. Wanneer de hiel loskomt, kantelt de voet rond "
-    "de metatarsaalkoppen en gaat de marker al omhoog terwijl de tenen nog op de grond "
-    "staan. Een eerste poging met een drempel op de hoogte van RTOE (1 cm boven de "
-    "stand) gaf daardoor een te korte stancefase van ongeveer 54 %. We gebruikten daarom "
-    "de voorwaartse versnelling van de teenmarker: zolang de tenen de grond raken, wordt "
-    "de voet tegengehouden. Zodra ze loskomen, schiet de voet naar voren de swing in. "
-    "Het frame met de grootste voorwaartse versnelling (gezocht tussen 40 en 80 frames "
-    "na IC) nemen we als FC. Deze methode komt uit Hreljac & Marshall (2000).",
+    "FC: here we cannot simply wait until the toe marker rises. RTOE is placed on the "
+    "dorsum of the foot, not on the tip of the toes. When the heel comes off the ground, "
+    "the foot rotates around the metatarsal heads and the marker already rises while the "
+    "toes are still on the floor. A first attempt with a height threshold on RTOE (1 cm "
+    "above standing height) gave poor results. We therefore used the forward "
+    "acceleration of the toe marker: as long as the toes touch the ground, the foot is "
+    "held back; as soon as they leave the ground, the foot accelerates forward into the "
+    "swing. The frame with the largest forward acceleration (searched between 40 and 80 "
+    "frames after IC) is taken as FC. This approach was suggested by an AI assistant "
+    "(Anthropic) and is based on the kinematic event-detection algorithms of Hreljac and "
+    "Marshall (2000), who determined toe-off from the horizontal acceleration of a toe "
+    "marker.",
 )
-doc.add_heading("Resultaten", level=2)
-figuur("fig_oef1_contacten.png",
-       "Figuur 1 – Hoogte van de hielmarker (RHEE) en teenmarker (RTOE) in de drie "
-       "looptrials. Zwarte stippellijn = initial contact, groene stippellijn = final contact.")
-tekst(
-    "In figuur 1 zie je het typische patroon van de markers. Tijdens de stance liggen "
-    "beide markers laag en ongeveer constant. Op het einde van de stance komt eerst de "
-    "hiel los: de blauwe curve stijgt al vóór FC, terwijl de tenen nog op de grond staan. "
-    "Bij FC begint ook de teenmarker snel te stijgen. In de swing gaat de hiel tot "
-    "ongeveer 25 cm omhoog, de teenmarker tot ongeveer 14 cm. Het kleine bultje in de "
-    "teencurve vlak voor IC komt doordat de tenen omhoog gaan om de hiel eerst te laten "
-    "landen. De IC-lijnen vallen telkens samen met het laagste punt van de hiel.",
-)
-rijen = [[r.trial, r.stap, g(r.IC_s, 2), g(r.FC_s, 2), f"{r.IC_frame} / {r.FC_frame}",
-          g(r.stance_s, 2), "–" if r.stride_s != r.stride_s else g(r.stride_s, 2),
-          "–" if r.stance_pct != r.stance_pct else g(r.stance_pct)]
-         for r in t.itertuples()]
-tabel(["Trial", "Stap", "IC (s)", "FC (s)", "Frame IC / FC", "Stance (s)",
-       "Stride (s)", "Stance (%)"], rijen,
-      "Tabel 1 – IC en FC per stap. Tijd gemeten vanaf het begin van de trial. "
-      "Stride = tijd tot de volgende IC van hetzelfde been.")
-tekst(
-    f"Over alle stappen duurt de stancefase {gem('stance_s', 2)} s en een volledige "
-    f"gangcyclus (stride) {gem('stride_s', 2)} s. De voet staat dus "
-    f"{gem('stance_pct')} % van de gangcyclus op de grond en is de rest van de tijd "
-    "in de swing. In de literatuur wordt voor normaal wandelen ongeveer 60 % stance en "
-    "40 % swing opgegeven, dus onze waarden zijn realistisch. De verschillen tussen de "
-    "drie trials zijn klein; in L1G1A04 is de stancefase iets langer "
-    f"({g(t[t.trial == 'L1G1A04'].stance_pct.mean())} %), mogelijk omdat de proefpersoon "
-    "daar iets trager wandelde.",
-)
+doc.add_heading("Results", level=2)
+figure("fig_oef1_contacten.png",
+       "Figure 1 – Height of the heel marker (RHEE) and toe marker (RTOE) in the three "
+       "walking trials. Black dashed line = initial contact, green dotted line = final contact.")
+text(
+    "During stance both markers stay low and almost constant. At the end of stance "
+    "the heel lifts first, while the toes are still on the ground; at FC the toe marker "
+    "also starts to rise quickly. The IC lines coincide with the lowest point of the heel.",
 
-# ----------------------------------------------------------------------
-doc.add_heading("3. Oefening 2 – Voet-vloerhoek", level=1)
-doc.add_heading("Methode", level=2)
-tekst(
-    "We stellen de voet voor als een rechte lijn van de hielmarker (RHEE) naar de "
-    "teenmarker (RTOE). De hoek van die lijn met de vloer volgt uit de verschillen in "
-    "hoogte en in voorwaartse positie tussen de twee markers:",
+    "These events are an approximation based on marker kinematics only. Our FC point "
+    "may lie slightly too late, i.e. already a little into the swing, but without a "
+    "force plate this is difficult to verify.",
 )
-p = doc.add_paragraph("hoek = atan2( Z_TOE − Z_HEE ,  Y_TOE − Y_HEE )")
-p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-tekst(
-    "Staan de tenen hoger dan de hiel (zoals bij hielcontact), dan is het "
-    "hoogteverschil positief en dus ook de hoek. Staat de hiel hoger (zoals bij de "
-    "push-off), dan wordt de hoek negatief. Zo krijgen we meteen het gevraagde teken.",
-
-    "De lijn tussen de twee markers is echter niet hetzelfde als de zool. RHEE zit "
-    "ongeveer 1,5 cm boven de grond, maar RTOE zit op de voetrug en dus een stuk hoger. "
-    "Daardoor maakt de markerlijn zelfs bij een platte voet al een positieve hoek met de "
-    f"vloer. In de statische trial is dat {g(ana.VOET_OFFSET)}°. We nemen aan dat de "
-    "voet tijdens het stilstaan plat op de grond staat, dus dat de echte hoek tussen zool "
-    "en vloer daar 0° is. Die 11,6° is dus een vaste fout door de markerplaatsing, en "
-    "die trekken we bij alle looptrials af:",
+rows = [[r_.trial, r_.stap, g(r_.IC_s, 2), g(r_.FC_s, 2)] for r_ in t.itertuples()]
+table(["Trial", "Step", "IC (s)", "FC (s)"], rows,
+      "Table 2 – IC and FC per step, time measured from the start of the trial.")
+text(
+    f"Over all steps the stance phase lasts {avg('stance_s', 2)} s and a full gait "
+    f"cycle (stride) {avg('stride_s', 2)} s. The stance phase is calculated as:",
 )
-p = doc.add_paragraph("voet-vloerhoek = hoek − hoek in stand")
-p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-doc.add_heading("Resultaten", level=2)
-figuur("fig_oef2_voet_vloer.png",
-       "Figuur 2 – Voet-vloerhoek in de drie looptrials (positief = tenen omhoog, "
-       "negatief = hiel omhoog). Zwarte stippellijn = IC, groene stippellijn = FC. "
-       "De gekleurde vlakken zijn de drie rockers (zie oefening 4).")
-tekst(
-    "Het verloop van de voet-vloerhoek is in elke stap hetzelfde en laat zich in "
-    "vier delen beschrijven:",
-)
-opsomming(
-    f"Bij IC staan de tenen omhoog: de voet-vloerhoek is {gem('voetvloer_IC')}°. "
-    "De hiel raakt dus eerst de grond.",
-    "Kort na IC zakt de voorvoet naar de grond en daalt de hoek snel naar 0°.",
-    "Daarna blijft de hoek een tijd rond 0°: de voet staat plat op de grond terwijl "
-    "het lichaam erover naar voren beweegt. De hoek is hier niet exact 0° maar ongeveer "
-    "1°, wat binnen de nauwkeurigheid van de methode valt.",
-    "Vervolgens komt de hiel los en wordt de hoek steeds negatiever, tot "
-    f"{gem('voetvloer_FC')}° bij FC. De voet staat dan bijna 60° schuin, met enkel de "
-    "tenen nog op de grond.",
-)
-tekst(
-    "Na FC, in de swing, draait de voet terug: de hoek gaat van sterk negatief naar "
-    "ongeveer +18° vlak voor de volgende IC. De drie trials geven bijna dezelfde "
-    "curves, wat aantoont dat het looppatroon van de proefpersoon heel consistent is.",
+equation(r("stance (%) = ", True) + frac(sub("t", "FC") + r(" − ") + sub("t", "IC"),
+                                   sub("t", "IC,next") + r(" − ") + sub("t", "IC"))
+         + r(" × 100"))
+text(
+    f"The foot is on the ground for {avg('stance_pct')} % of the gait cycle. In the "
+    "literature about 60 % stance and 40 % swing is reported for normal walking, so our "
+    "values are realistic. Differences between the three trials are small; in L1G1A04 "
+    f"stance is slightly longer ({g(t[t.trial == 'L1G1A04'].stance_pct.mean())} %), "
+    "possibly because the subject walked a little slower in this trial.",
 )
 
 # ----------------------------------------------------------------------
-doc.add_heading("4. Oefening 3 – Enkelhoek", level=1)
-doc.add_heading("Methode", level=2)
-tekst(
-    "Voor de enkelhoek hebben we naast de voet ook het onderbeen nodig. De tibia "
-    "stellen we voor als de lijn van de enkelmarker (RANK) naar de kniemarker (RKNE). "
-    "De hoek van die lijn met de vloer berekenen we op dezelfde manier als bij de voet. "
-    "De hoek tussen tibia en zool is dan het verschil tussen de tibiahoek en de "
-    "voet-vloerhoek.",
+doc.add_heading("3. Exercise 2 – Foot-floor angle", level=1)
+doc.add_heading("Method", level=2)
+text(
+    "The foot is represented by a straight line from the heel marker (RHEE) to the toe "
+    "marker (RTOE). The angle of this line with the floor follows from the difference "
+    "in height and in forward position between the two markers:",
+)
+equation(sub("θ", "foot") + r(" = ")
+         + atan2(sub("Z", "TOE") + r(" − ") + sub("Z", "HEE"),
+                 sub("Y", "TOE") + r(" − ") + sub("Y", "HEE")))
+text(
+    "When the toes are higher than the heel (as at heel contact), the height difference "
+    "and therefore the angle are positive. When the heel is higher (as at push-off), the "
+    "angle becomes negative. This directly gives the required sign convention.",
 
-    "Volgens de opdracht moet de enkel 0° zijn als de zool loodrecht (90°) op de tibia "
-    "staat. Dorsiflexie (tenen richting scheenbeen) is positief en plantairflexie "
-    "(tenen naar beneden) is negatief. Bij dorsiflexie wordt de hoek tussen tibia en "
-    "zool kleiner dan 90°, bij plantairflexie groter. Daarom nemen we:",
+    "However, the line between the two markers is not the same as the sole. RHEE is "
+    "about 1.5 cm above the floor, but RTOE sits on the dorsum of the foot and is "
+    "therefore higher. Because of this, the marker line already makes a positive angle "
+    "with the floor when the foot is flat: in the static trial this is "
+    f"{g(ana.VOET_OFFSET)}°. We assume that the foot is flat on the floor while "
+    "standing, so that the real angle between sole and floor is 0° there. These "
+    f"{g(ana.VOET_OFFSET)}° are thus a constant error caused by marker placement and are "
+    "subtracted in all walking trials:",
 )
-p = doc.add_paragraph("enkelhoek = (hoek tibia-zool in neutrale stand) − (hoek tibia-zool)")
-p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-doc.add_heading("Hoe bepalen we de neutrale stand?", level=2)
-tekst(
-    "De eenvoudigste keuze zou zijn om voor de neutrale stand gewoon 90° te nemen. Dat "
-    "werkt hier niet goed, omdat de lijn RANK–RKNE niet precies de lange as van de "
-    "tibia is. De laterale malleolus hoort bij de fibula en ligt achter het midden van "
-    "de enkel, en de kniemarker is maar een schatting van de knie-as. In de statische "
-    f"trial maakt de markerlijn van de tibia een hoek van {g(ana.TIBIA_STAND)}° met de "
-    f"vloer, dus {g(90 - ana.TIBIA_STAND)}° voorovergekanteld. Met 90° als referentie "
-    f"zou de proefpersoon tijdens het rechtop staan al {g(90 - ana.TIBIA_STAND)}° "
-    "dorsiflexie hebben, wat niet realistisch is.",
-
-    "Daarom gebruiken we de statische trial als referentie. We nemen aan dat de "
-    "proefpersoon daar met de voet plat en de enkel in neutrale stand stond, dus met de "
-    "zool loodrecht op de echte tibia-as. De hoek tussen de markerlijnen in stand "
-    f"({g(ana.TIBIA_STAND)}°) stelt dan de ‘90°’ voor en krijgt de waarde 0°. Het nadeel van deze keuze "
-    "is dat de neutrale stand afhangt van hoe de proefpersoon stond: leunde die een "
-    "beetje naar voren of achteren, dan verschuift de hele enkelcurve met die paar graden.",
+equation(sub("θ", "foot-floor") + r(" = ") + sub("θ", "foot") + r(" − ")
+         + sub("θ", "foot,static"))
+doc.add_heading("Results", level=2)
+figure("fig_oef2_voet_vloer.png",
+       "Figure 2 – Foot-floor angle in the three walking trials (positive = toes up, "
+       "negative = heel up). Black dashed line = IC, green dotted line = FC. The coloured "
+       "areas are the three rockers (see exercise 4).")
+text("The foot-floor angle follows the same pattern in every step:")
+bullets(
+    f"At IC the toes are up: the foot-floor angle is {avg('voetvloer_IC')}°, so the "
+    "heel touches the ground first. This is the start of the first rocker.",
+    "Shortly after IC the forefoot is lowered to the ground and the angle drops quickly "
+    "to 0°. This corresponds to the first rocker.",
+    "The angle then stays around 0° for a while: the foot is flat on the ground while "
+    "the body moves forward over it. This corresponds to the second rocker.",
+    "Next the heel lifts and the angle becomes increasingly negative, down to "
+    f"{avg('voetvloer_FC')}° at FC. The foot is then tilted almost 60°, with only the "
+    "toes still on the ground. This corresponds to the third rocker.",
 )
-doc.add_heading("Resultaten", level=2)
-figuur("fig_oef3_enkel.png",
-       "Figuur 3 – Enkelhoek in de drie looptrials (dorsiflexie +, plantairflexie −). "
-       "Zwarte stippellijn = IC, groene stippellijn = FC, gekleurde vlakken = rockers.")
-tekst("Ook de enkelhoek volgt in elke stap hetzelfde patroon:")
-opsomming(
-    f"Bij IC staat de enkel in lichte plantairflexie ({gem('enkel_IC')}°).",
-    "Direct na IC gaat de enkel verder in plantairflexie tot "
-    f"{gem('enkel_min_rocker1')}°. Dat is de voet die naar de grond zakt.",
-    "Zodra de voet plat staat, beweegt het onderbeen naar voren over de voet. De "
-    "enkel gaat daardoor geleidelijk in dorsiflexie, tot een maximum van "
-    f"{gem('enkel_max_DF')}° rond het moment dat de hiel loskomt.",
-    "Daarna volgt de push-off: de enkel strekt snel tot een plantairflexie van "
-    f"{gem('enkel_max_PF')}° rond FC.",
-    "In de swing gaat de enkel terug naar ongeveer −3° zodat de tenen niet over de "
-    "grond slepen.",
-)
-tekst(
-    "De vorm van deze curve komt goed overeen met het normale enkelpatroon uit de "
-    "literatuur. De waarden liggen wel enkele graden lager: normaal is de enkel bij IC "
-    "ongeveer neutraal en bereikt hij zo’n 10° dorsiflexie. Waarschijnlijk komt dat "
-    "door de neutrale referentie: als de proefpersoon in stand een paar graden in "
-    "dorsiflexie stond, schuift de hele curve evenveel naar beneden. De totale "
-    "bewegingsuitslag tijdens de stance, van maximale dorsiflexie tot maximale "
-    f"plantairflexie (ongeveer {g((t.enkel_max_DF - t.enkel_max_PF).mean(), 0)}°), "
-    "hangt niet af van die keuze en is wel vergelijkbaar met de literatuur.",
+text(
+    "After FC, during swing, the foot rotates back: the angle goes from strongly "
+    "negative to about +18° just before the next IC. The three trials give almost "
+    "identical curves, which shows that the walking pattern of the subject is very "
+    "consistent.",
 )
 
 # ----------------------------------------------------------------------
-doc.add_heading("5. Oefening 4 – De drie rockers", level=1)
-tekst(
-    "Tijdens de stancefase rolt de voet af over drie draaipunten na elkaar: eerst de "
-    "hiel, dan de enkel en tenslotte de voorvoet. Dat noemen we de drie rockers. Ze "
-    "zorgen ervoor dat het lichaam vloeiend over de voet naar voren kan bewegen.",
-
-    "Omdat de voet-vloerhoek rechtstreeks toont of de voet op de hiel staat, plat ligt "
-    "of op de voorvoet staat, gebruiken we die om de grenzen te bepalen. We gebruiken "
-    "een marge van 2° om de kleine restafwijking (de voet is nooit exact 0°) op te "
-    "vangen:",
+doc.add_heading("4. Exercise 3 – Ankle angle", level=1)
+doc.add_heading("Method", level=2)
+text(
+    "For the ankle angle the shank is needed as well as the foot. The tibia is "
+    "represented by the line from the ankle marker (RANK) to the knee marker (RKNE), and "
+    "its angle with the floor is calculated in the same way as for the foot:",
 )
-opsomming(
-    "1e rocker (heel rocker): van IC tot het moment dat de voet-vloerhoek onder +2° "
-    "zakt (foot flat). De voet draait rond de hiel naar de grond. In de enkelcurve zie "
-    "je hier de plantairflexie direct na IC. De tibialis anterior remt deze beweging "
-    "af (excentrische contractie), zodat de voet niet op de grond klapt.",
-    "2e rocker (ankle rocker): van foot flat tot de voet-vloerhoek onder −2° zakt "
-    "(heel off). De voet ligt plat en het onderbeen draait over de enkel naar voren. "
-    "In de enkelcurve stijgt de dorsiflexie. Soleus en gastrocnemius remmen het "
-    "onderbeen af (excentrisch), zodat het lichaam niet te snel naar voren valt.",
-    "3e rocker (forefoot rocker): van heel off tot FC. De hiel komt los en de voet "
-    "draait rond de metatarsaalkoppen. De enkel gaat snel in plantairflexie: de kuitspieren "
-    "duwen het lichaam af en naar voren (push-off).",
+equation(sub("θ", "tibia") + r(" = ")
+         + atan2(sub("Z", "KNE") + r(" − ") + sub("Z", "ANK"),
+                 sub("Y", "KNE") + r(" − ") + sub("Y", "ANK")))
+text(
+    "The angle between tibia and sole is then the difference between the tibia angle "
+    "and the foot-floor angle. According to the assignment the ankle is neutral (0°) "
+    "when the sole is perpendicular (90°) to the tibia, with dorsiflexion (toes towards "
+    "the shin) positive and plantarflexion negative. In dorsiflexion the angle between "
+    "tibia and sole becomes smaller than 90°, in plantarflexion larger. Therefore:",
 )
-rijen = []
-for trial, d in t.groupby("trial"):
-    rijen.append([trial] + [f"{g(d[k].mean())} ± {g(d[k].std())}"
-                            for k in ["rocker1_pct", "rocker2_pct", "rocker3_pct"]])
-rijen.append(["Alle stappen", gem("rocker1_pct"), gem("rocker2_pct"), gem("rocker3_pct")])
-tabel(["Trial", "1e rocker (% stance)", "2e rocker (% stance)", "3e rocker (% stance)"],
-      rijen, "Tabel 2 – Duur van elke rocker als percentage van de stancefase "
-             "(gemiddelde ± standaardafwijking).")
-tekst(
-    f"De 1e rocker is kort: ongeveer {g(t.rocker1_pct.mean(), 0)} % van de stance, of "
-    f"zo’n {g(t.rocker1_pct.mean() / 100 * t.stance_s.mean() * 1000, 0)} ms. De 2e en 3e "
-    "rocker duren elk ongeveer 40 %. In figuur 3 valt op dat de maximale dorsiflexie "
-    "niet exact op de grens tussen de 2e en 3e rocker ligt, maar net erna. De hiel komt "
-    "dus al los terwijl het onderbeen nog even verder naar voren kantelt. Dat is ook "
-    "zo bij normaal wandelen: de hiel komt los in terminal stance, en pas daarna begint "
-    "de eigenlijke push-off.",
+equation(sub("θ", "ankle") + r(" = 90° − (") + sub("θ", "tibia") + r(" − ")
+         + sub("θ", "foot-floor") + r(")"))
+text(
+    "For example, an angle of 80° between tibia and sole gives 90 − 80 = +10°, i.e. "
+    "10° of dorsiflexion.",
+)
+doc.add_heading("Remark on the neutral reference", level=2)
+text(
+    "The line RANK–RKNE is only an approximation of the long axis of the tibia: the "
+    "lateral malleolus lies posterior to the centre of the ankle and the knee marker is "
+    "an estimate of the knee axis. As a result, the model already gives "
+    f"{g(90 - ana.TIBIA_STAND)}° of dorsiflexion in the static trial. Most of this is "
+    "probably a marker-placement error, which means the absolute ankle angles below are "
+    "shifted upwards by roughly this amount. Using the static trial as 0° would remove "
+    "this offset, but assumes the subject stood perfectly neutral, and is not what the "
+    "assignment asks for.",
+)
+doc.add_heading("Results", level=2)
+figure("fig_oef3_enkel.png",
+       "Figure 3 – Ankle angle in the three walking trials (dorsiflexion +, "
+       "plantarflexion −). Black dashed line = IC, green dotted line = FC, coloured "
+       "areas = rockers.")
+text("The ankle angle also shows the same pattern in every step:")
+bullets(
+    f"At IC the ankle angle is {avg('enkel_IC')}°.",
+    "Directly after IC the ankle moves towards plantarflexion, down to "
+    f"{avg('enkel_min_rocker1')}°, as the foot is lowered to the ground.",
+    "Once the foot is flat, the shank moves forward over the foot and the ankle "
+    f"gradually dorsiflexes to a maximum of {avg('enkel_max_DF')}° around heel-off.",
+    "Then push-off follows: the ankle plantarflexes quickly to "
+    f"{avg('enkel_max_PF')}° around FC.",
+    "In swing the ankle returns to dorsiflexion (about +9°), so the toes clear the "
+    "ground and the foot is ready for the next heel contact.",
+)
+text(
+    "The shape of the curve agrees well with the normal ankle pattern described in the "
+    "literature. The absolute values are about 13° higher than typical literature values "
+    "(around 0° at IC, about 10° maximal dorsiflexion and 15–20° plantarflexion at "
+    "toe-off), which matches the offset seen in the static trial. The range of motion "
+    "during stance, from maximal dorsiflexion to maximal plantarflexion (about "
+    f"{g((t.enkel_max_DF - t.enkel_max_PF).mean(), 0)}°), does not depend on the "
+    "reference and is comparable with the literature.",
 )
 
 # ----------------------------------------------------------------------
-doc.add_heading("6. Aannames van het model", level=1)
-opsomming(
-    "2D in plaats van 3D: we projecteren alles op het Y-Z-vlak. Als de voet naar buiten "
-    "gedraaid staat of de proefpersoon niet perfect langs de Y-as wandelt, kloppen de "
-    "hoeken niet helemaal.",
-    "De voet is één star segment. In werkelijkheid buigen de tenen in de MTP-gewrichten "
-    "tijdens de 3e rocker. Die buiging wordt hier gezien als beweging van de hele voet.",
-    "De markers stellen de botten voor. RHEE–RTOE is een benadering van de zool en "
-    "RANK–RKNE van de tibia-as. Kleine verschillen in plaatsing en het verschuiven van "
-    "de huid over het bot geven fouten van enkele graden.",
-    "In de statische trial staat de voet plat en is de enkel neutraal. Daarop zijn "
-    "zowel de voet-vloerhoek als de enkelhoek gebaseerd.",
-    "IC en FC zijn geschat uit de markerbewegingen. Met een krachtplaat zouden ze "
-    "nauwkeuriger zijn; de afwijking is waarschijnlijk enkele frames.",
-    "De samplefrequentie is 100 Hz. Als die anders is, veranderen de tijden in "
-    "seconden, maar niet de hoeken en de percentages.",
+doc.add_heading("5. Exercise 4 – The three ankle rockers", level=1)
+text(
+    "During stance the foot rolls over three pivot points in turn: first the heel, then "
+    "the ankle and finally the forefoot. These are the three rockers. The foot-floor "
+    "angle directly shows whether the foot is on its heel, flat or on its forefoot, so "
+    "we used it to determine the boundaries, with a margin of 2° to absorb the small "
+    "residual offset (the flat foot is never exactly 0°). The rockers are shown as "
+    "coloured areas in figures 2 and 3.",
+)
+bullets(
+    "1st rocker (heel rocker): from IC until the foot-floor angle drops below +2° "
+    "(foot flat). The foot rotates around the heel towards the ground and the ankle "
+    "plantarflexes. Tibialis anterior controls this movement eccentrically so the foot "
+    "does not slap onto the floor.",
+    "2nd rocker (ankle rocker): from foot flat until the foot-floor angle drops below "
+    "−2° (heel-off). The foot is flat and the shank rotates forward over the ankle, so "
+    "dorsiflexion increases. Soleus and gastrocnemius control the forward movement of "
+    "the tibia eccentrically.",
+    "3rd rocker (forefoot rocker): from heel-off to FC. The heel lifts and the foot "
+    "rotates around the metatarsal heads. The ankle plantarflexes quickly as the calf "
+    "muscles push the body forward (push-off).",
 )
 
 # ----------------------------------------------------------------------
-doc.add_heading("7. Link met klinische metingen", level=1)
-tekst(
-    "Enkelhoek en spierlengte van de kuit. In workstation 1 werd de passieve dorsiflexie "
-    "gemeten met gestrekte knie (lengte van de gastrocnemius) en met gebogen knie "
-    "(lengte van de soleus). Die metingen hangen rechtstreeks samen met de 2e rocker. "
-    "Op het einde van de 2e rocker staat de knie bijna gestrekt en heeft de enkel zijn "
-    "maximale dorsiflexie nodig. De gastrocnemius loopt over de knie én de enkel, dus "
-    "als die te kort is, wordt de dorsiflexie vooral in deze fase beperkt. Een korte "
-    "soleus beperkt de dorsiflexie ongeacht de kniestand. Bij een verkorte kuit zie je "
-    "in de enkelcurve minder dorsiflexie, komt de hiel te vroeg los, en in ernstige "
-    "gevallen landt de patiënt op de voorvoet (teenlopen of equinus).",
-
-    "Voet-vloerhoek en hielcontact. De voet-vloerhoek bij IC toont of de 1e rocker "
-    "aanwezig is. Bij een gezond gangpatroon is die duidelijk positief (hier ongeveer "
-    "16°). Bij equinus of spasticiteit is de hoek bij IC rond 0° of negatief, omdat de "
-    "voet plat of met de voorvoet neerkomt. Bij een zwakke tibialis anterior (bv. "
-    "drop foot) klapt de voet na IC te snel op de grond en hangen de tenen in de swing "
-    "te laag.",
-
-    "Hamstrings en heup. Korte hamstrings (een grote popliteale hoek) zorgen ervoor dat "
-    "de knie op het einde van de swing niet volledig kan strekken. De voet komt dan "
-    "minder ver naar voren en de hoek bij hielcontact is kleiner. De passieve "
-    "heuprotaties bepalen mee hoeveel de voet naar binnen of buiten draait tijdens het "
-    "wandelen. Dat is belangrijk voor dit 2D-model: hoe meer de voet uit het sagittale "
-    "vlak draait, hoe minder betrouwbaar de berekende hoeken zijn.",
+doc.add_heading("6. Model assumptions", level=1)
+bullets(
+    "2D instead of 3D: everything is projected onto the Y-Z plane. If the foot is "
+    "turned outwards or the subject does not walk exactly along the Y axis, the angles "
+    "are not completely correct.",
+    "The foot is treated as one rigid segment.",
+    "The markers represent the bones: RHEE–RTOE approximates the sole and RANK–RKNE the "
+    "tibial axis. Small differences in placement and skin movement over the bone cause "
+    "errors of a few degrees.",
+    "In the static trial the foot is flat on the floor; the foot-floor correction is "
+    "based on this. For the ankle the line RANK–RKNE is used as tibial axis, which makes "
+    "the absolute ankle angle roughly 13° too high (see exercise 3).",
+    "The sampling frequency is 100 Hz. If it is different, the times in seconds change, "
+    "but not the angles.",
 )
 
-doc.add_heading("Referentie", level=2)
-tekst("Hreljac, A., & Marshall, R. N. (2000). Algorithms to determine event timing during "
-      "normal walking using kinematic data. Journal of Biomechanics, 33(6), 783–786.")
+# ----------------------------------------------------------------------
+doc.add_heading("7. Link with clinical measurements", level=1)
+text(
+    "Ankle angle and calf muscle length. In workstation 1 passive dorsiflexion was "
+    "measured with the knee straight (length of gastrocnemius) and with the knee flexed "
+    "(length of soleus). These measurements are directly related to the second rocker. "
+    "At the end of the second rocker the knee is almost straight and the ankle needs its "
+    "maximal dorsiflexion. Gastrocnemius crosses both the knee and the ankle, so if it "
+    "is short, dorsiflexion is limited mainly in this phase. A short soleus limits "
+    "dorsiflexion regardless of knee position. With a shortened calf, the ankle curve "
+    "shows less dorsiflexion, the heel lifts too early and, in severe cases, the patient "
+    "lands on the forefoot (toe walking or equinus).",
+
+    "Foot-floor angle and heel contact. The foot-floor angle at IC shows whether the "
+    "first rocker is present. In a healthy gait pattern it is clearly positive (here "
+    "about 16°). In equinus or spasticity the angle at IC is around 0° or negative, "
+    "because the foot lands flat or on the forefoot. With a weak tibialis anterior (e.g. "
+    "drop foot) the foot slaps onto the ground after IC and the toes hang too low during "
+    "swing.",
+
+    "Hamstrings and hip. Short hamstrings (a large popliteal angle) prevent the knee "
+    "from extending fully at the end of swing. The foot then reaches less far forward "
+    "and the angle at heel contact is smaller. The passive hip rotations partly determine "
+    "how much the foot points inwards or outwards during walking. This matters for this "
+    "2D model: the more the foot rotates out of the sagittal plane, the less reliable the "
+    "calculated angles become.",
+)
+
+# ----------------------------------------------------------------------
+doc.add_heading("Use of AI tools", level=2)
+text(
+    "An AI assistant (Claude, Anthropic) was used as a support tool during this "
+    "assignment. It helped with writing and debugging the Python code for the signal "
+    "processing (filtering and event detection), with rewriting and translating parts "
+    "of the text, and occasionally with interpreting results when we were unsure. The "
+    "measurements, the choice of methods, the interpretation and the final content of "
+    "the report were decided and checked by the group.",
+)
+
+doc.add_heading("Reference", level=2)
+text("Hreljac, A., & Marshall, R. N. (2000). Algorithms to determine event timing during "
+     "normal walking using kinematic data. Journal of Biomechanics, 33(6), 783–786.")
 
 doc.core_properties.author = ""
-doc.save(ana.ROOT / "CMA_Lab1_verslag_v2.docx")
-print("Verslag opgeslagen:", ana.ROOT / "CMA_Lab1_verslag_v2.docx")
+
+# save; if the file is open in Word, save under a new name
+path = ana.ROOT / "CMA_Lab1_report.docx"
+nr = 2
+while True:
+    try:
+        doc.save(path)
+        break
+    except PermissionError:
+        path = ana.ROOT / f"CMA_Lab1_report_v{nr}.docx"
+        nr += 1
+print("Report saved:", path)
