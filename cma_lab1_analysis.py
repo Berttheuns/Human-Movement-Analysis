@@ -1,20 +1,8 @@
 """
-CMA Lab 1 - 2D sagittale analyse van voet en enkel.
+CMA Lab 1 - 2D analyse van voet en enkel (sagittaal vlak).
 
-Assenstelsel: Y = looprichting (voorwaarts), Z = verticaal.  Alle hoeken worden
-in het Y-Z-vlak (sagittaal vlak) berekend; de X-coordinaat wordt genegeerd.
-
-Trials
-    L1G1A02         : statische trial (rechtop staan)
-    L1G1A03 - A05   : drie looptrials in +Y-richting
-
-Uitvoer (map lab1_output/)
-    events.csv              : IC, foot flat, heel off en FC van elke stance
-    stance_values.csv       : hoekwaarden per stance
-    <trial>_angles.csv      : gefilterde markerdata + hoeken per frame
-    fig_oef1_contacten.png  : hiel- en teenhoogte met IC/FC
-    fig_oef2_voet_vloer.png : voet-vloerhoek met IC/FC en rockers
-    fig_oef3_enkel.png      : enkelhoek met IC/FC en rockers
+Y = looprichting, Z = verticaal. We gebruiken dus enkel de Y- en Z-kolommen.
+L1G1A02 = statische trial, L1G1A03-05 = looptrials.
 """
 
 from pathlib import Path
@@ -22,301 +10,167 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from matplotlib.patches import Patch
-from scipy.signal import butter, filtfilt
+from scipy.signal import butter, filtfilt, find_peaks
 
-# --------------------------------------------------------------------------
-# Instellingen
-# --------------------------------------------------------------------------
 ROOT = Path(__file__).resolve().parent
-WORKBOOK = ROOT.parent / "L1G1A.xlsx"
-OUTPUT_DIR = ROOT / "lab1_output"
+EXCEL = ROOT.parent / "L1G1A.xlsx"
+OUT = ROOT / "lab1_output"
+OUT.mkdir(exist_ok=True)
 
-STANDING_SHEET = "L1G1A02"
-TRIAL_SHEETS = ["L1G1A03", "L1G1A04", "L1G1A05"]
-MARKERS = ["RKNE", "RANK", "RHEE", "RTOE"]
-
-FS = 100.0            # samplefrequentie (Hz) - niet in de Excel vermeld, zie rapport
-CUTOFF = 6.0          # Butterworth low-pass cutoff (Hz)
-FC_SEARCH = 40        # FC wordt gezocht in de 40 frames na heel off
-ROCKER_THR_DEG = 2.0  # foot flat / heel off: voet-vloerhoek binnen +-2 graden
-
-COLORS = {"heel": "#1f77b4", "toe": "#ff7f0e", "ff": "#1f4e79", "ankle": "#8b1a1a"}
-ROCKER_COLORS = ["#fde0c5", "#d4ecd0", "#e3d4ec"]
-ROCKER_LABELS = ["1e rocker (heel)", "2e rocker (ankle)", "3e rocker (forefoot)"]
+TRIALS = ["L1G1A03", "L1G1A04", "L1G1A05"]
+FS = 100  # samplefrequentie in Hz (aangenomen)
 
 
-# --------------------------------------------------------------------------
-# Data inlezen en filteren
-# --------------------------------------------------------------------------
-def read_trial(sheet: str) -> pd.DataFrame:
-    """Leest frame + Y/Z van de vier markers en filtert ze (4e orde Butterworth, 6 Hz)."""
-    raw = pd.read_excel(WORKBOOK, sheet_name=sheet, header=None)
-    header = raw.iloc[0].ffill()
-    data = raw.iloc[3:].apply(pd.to_numeric, errors="coerce").dropna(subset=[0])
+# ---------------------------------------------------------------- inlezen
+def lees_trial(sheet):
+    """Leest de Y- en Z-coordinaten van de 4 markers en filtert ze (6 Hz)."""
+    data = pd.read_excel(EXCEL, sheet_name=sheet, header=None).iloc[3:].astype(float)
+    # kolommen in de Excel: Frame | KNE X Y Z | ANK X Y Z | HEE X Y Z | TOE X Y Z
+    kolommen = {"KNE": 2, "ANK": 5, "HEE": 8, "TOE": 11}
+    b, a = butter(4, 6 / (FS / 2))  # 4e orde low-pass filter, 6 Hz
 
-    df = pd.DataFrame({"Frame": data[0].astype(int).to_numpy()})
-    for marker in MARKERS:
-        cols = [c for c in raw.columns if str(header[c]).endswith(marker)]
-        y_col, z_col = cols[1], cols[2]          # kolommen X, Y, Z -> Y en Z nodig
-        df[f"{marker}_Y"] = data[y_col].to_numpy(float)
-        df[f"{marker}_Z"] = data[z_col].to_numpy(float)
-
-    b, a = butter(4, CUTOFF / (FS / 2))
-    for col in df.columns[1:]:
-        df[col] = filtfilt(b, a, df[col].to_numpy())
-    df["Time"] = (df["Frame"] - df["Frame"].iloc[0]) / FS
-    return df
+    d = pd.DataFrame({"frame": data[0].values})
+    for marker, y in kolommen.items():
+        d[marker + "_Y"] = filtfilt(b, a, data[y].values)
+        d[marker + "_Z"] = filtfilt(b, a, data[y + 1].values)
+    d["tijd"] = (d["frame"] - d["frame"].iloc[0]) / FS
+    return d
 
 
-def segment_angle(df: pd.DataFrame, distal: str, proximal: str) -> np.ndarray:
-    """Hoek (graden) van de vector distal->proximal t.o.v. de +Y-as in het Y-Z-vlak."""
-    dy = df[f"{proximal}_Y"] - df[f"{distal}_Y"]
-    dz = df[f"{proximal}_Z"] - df[f"{distal}_Z"]
-    return np.degrees(np.arctan2(dz, dy)).to_numpy()
+def hoek(d, van, naar):
+    """Hoek (graden) van de lijn van marker 'van' naar marker 'naar' t.o.v. de vloer."""
+    dy = d[naar + "_Y"] - d[van + "_Y"]
+    dz = d[naar + "_Z"] - d[van + "_Z"]
+    return np.degrees(np.arctan2(dz, dy))
 
 
-# --------------------------------------------------------------------------
-# Statische referentie
-# --------------------------------------------------------------------------
-def static_reference(standing: pd.DataFrame) -> dict:
-    """
-    In stand nemen we aan dat (1) de zool plat op de grond ligt en (2) de enkel
-    in neutrale stand staat (zool loodrecht op de tibia-as).  De hoeken die de
-    marker-lijnen dan maken, zijn dus vaste offsets door de markerplaatsing.
-    """
-    foot = segment_angle(standing, "RHEE", "RTOE")
-    tibia = segment_angle(standing, "RANK", "RKNE")
-    return {
-        "foot_offset": float(np.mean(foot)),     # HEE-TOE lijn t.o.v. zool
-        "tibia_static": float(np.mean(tibia)),   # KNE-ANK lijn in stand
-        "heel_z": float(standing["RHEE_Z"].mean()),
-        "toe_z": float(standing["RTOE_Z"].mean()),
-    }
+# ---------------------------------------------------------------- statische trial
+stand = lees_trial("L1G1A02")
+VOET_OFFSET = hoek(stand, "HEE", "TOE").mean()  # voetlijn t.o.v. vloer in stand
+TIBIA_STAND = hoek(stand, "ANK", "KNE").mean()  # tibialijn t.o.v. vloer in stand
 
 
-def add_angles(df: pd.DataFrame, ref: dict) -> pd.DataFrame:
-    # Oef 2: voet-vloerhoek. Positief = tenen omhoog (hielcontact),
-    # negatief = hiel omhoog (push-off).
-    df["FootFloor"] = segment_angle(df, "RHEE", "RTOE") - ref["foot_offset"]
+# ---------------------------------------------------------------- analyse
+def analyseer(sheet):
+    d = lees_trial(sheet)
 
-    # Oef 3: enkelhoek. Hoek tussen tibia en zool; in neutrale stand 90 graden.
-    tibia = segment_angle(df, "RANK", "RKNE")
-    tibia_sole = tibia - df["FootFloor"]                      # hoek tibia-zool
-    tibia_sole_neutral = ref["tibia_static"]                  # = "90 graden" in stand
-    df["TibiaSoleRaw"] = tibia_sole
-    # Dorsiflexie (tibia kantelt naar de voetrug) verkleint de hoek -> positief.
-    df["Ankle"] = -(tibia_sole - tibia_sole_neutral)
-    return df
+    # Oef 2: voet-vloerhoek (+ = tenen omhoog, - = hiel omhoog)
+    d["voet_vloer"] = hoek(d, "HEE", "TOE") - VOET_OFFSET
 
+    # Oef 3: enkelhoek. Zool loodrecht op tibia (90 graden) = 0 graden (neutraal).
+    # Dorsiflexie maakt de hoek tibia-zool kleiner dan 90 -> positief teken.
+    tibia_zool = hoek(d, "ANK", "KNE") - d["voet_vloer"]
+    d["enkel"] = 90 - tibia_zool
 
-# --------------------------------------------------------------------------
-# Gebeurtenissen (oef 1 en 4)
-# --------------------------------------------------------------------------
-def detect_events(df: pd.DataFrame, ref: dict) -> list[dict]:
-    """
-    IC : laagste punt van de hielmarker na de swing (verticale snelheid hiel
-         gaat van negatief naar nul).
-    FC : maximale voorwaartse versnelling van de teenmarker na heel off
-         (de voet "schiet" weg van de grond; Hreljac & Marshall, 2000).
-    Foot flat : eerste frame na IC met voet-vloerhoek <= +2 graden.
-    Heel off  : eerste frame na foot flat met voet-vloerhoek <= -2 graden.
-    Enkel stances waarvan IC en FC allebei in de opname vallen, worden gehouden.
-    """
-    heel_z = df["RHEE_Z"].to_numpy()
-    ff = df["FootFloor"].to_numpy()
-    toe_ay = np.gradient(np.gradient(df["RTOE_Y"].to_numpy())) * FS**2
-    vz = np.gradient(heel_z) * FS
-    n = len(df)
+    # Oef 1: initial contact = laagste punten van de hielmarker
+    hiel = d["HEE_Z"].values
+    ic_lijst, _ = find_peaks(-hiel, height=-(stand["HEE_Z"].mean() + 15))
+    # enkel een echte landing: in de 20 frames ervoor zat de hiel >1 cm hoger
+    # (zo vallen kleine dipjes tijdens de stance weg)
+    ic_lijst = np.array([i for i in ic_lijst if hiel[max(0, i - 20):i].max(initial=0) > hiel[i] + 10])
 
-    # kandidaat-IC: neerwaartse hielsnelheid wordt >= 0, terwijl de hiel laag is
-    # en kort daarvoor duidelijk aan het dalen was (einde swing, > 200 mm/s).
-    candidates = []
-    for i in range(1, n):
-        if vz[i - 1] < 0 <= vz[i] and heel_z[i] < ref["heel_z"] + 15:
-            recent = candidates and i - candidates[-1] < 50   # zelfde stance
-            if vz[max(0, i - 30):i].min() < -200 and not recent:
-                candidates.append(i)
+    # Oef 1: final contact = grootste voorwaartse versnelling van de teenmarker
+    # tussen 40 en 80 frames na IC (de voet "schiet" los van de grond)
+    versnelling = np.gradient(np.gradient(d["TOE_Y"].values))
+    stappen = []
+    for ic in ic_lijst:
+        if ic + 80 > len(d):
+            continue  # opname stopt voor de voet loskomt
+        fc = ic + 40 + np.argmax(versnelling[ic + 40: ic + 80])
 
-    events = []
-    for ic in candidates:
-        after = np.arange(ic, n)
-        flat = after[ff[after] <= ROCKER_THR_DEG]
-        if flat.size == 0:
-            continue
-        foot_flat = int(flat[0])
-        off = after[(after > foot_flat) & (ff[after] <= -ROCKER_THR_DEG)]
-        if off.size == 0:
-            continue
-        heel_off = int(off[0])
-        if heel_off + FC_SEARCH >= n:          # opname stopt te vroeg
-            continue
-        win = np.arange(heel_off, heel_off + FC_SEARCH)
-        fc = int(win[np.argmax(toe_ay[win])])
-        if not ic < foot_flat < heel_off < fc:
-            continue
-        events.append({"IC": ic, "FootFlat": foot_flat, "HeelOff": heel_off, "FC": fc})
+        # Oef 4: rockers uit de voet-vloerhoek
+        vv = d["voet_vloer"].values
+        foot_flat = ic + np.argmax(vv[ic:fc] <= 2)    # voet ligt plat
+        heel_off = foot_flat + np.argmax(vv[foot_flat:fc] <= -2)  # hiel komt los
+        stappen.append(dict(IC=ic, FF=foot_flat, HO=heel_off, FC=fc))
 
-    # volgende IC (voor stride-tijd); ook een IC waarvan de FC buiten de
-    # opname valt, telt hier mee.
-    for ev in events:
-        later = [c for c in candidates if c > ev["IC"]]
-        ev["NextIC"] = later[0] if later else None
-    return events
+    # stride = tijd tot de volgende IC
+    for s in stappen:
+        volgende = ic_lijst[ic_lijst > s["IC"]]
+        s["volgende_IC"] = volgende[0] if len(volgende) else None
+
+    d.to_csv(OUT / f"{sheet}_hoeken.csv", index=False)
+    return d, stappen
 
 
-# --------------------------------------------------------------------------
-# Figuren
-# --------------------------------------------------------------------------
-def _mark_contacts(ax, df, events, label=True):
-    for k, ev in enumerate(events):
-        ax.axvline(df["Time"].iloc[ev["IC"]], color="black", lw=1.0, ls="--",
-                   label="IC" if (label and k == 0) else None)
-        ax.axvline(df["Time"].iloc[ev["FC"]], color="0.45", lw=1.0, ls=":",
-                   label="FC" if (label and k == 0) else None)
+resultaten = {sheet: analyseer(sheet) for sheet in TRIALS}
 
 
-def _shade_rockers(ax, df, events):
-    t = df["Time"].to_numpy()
-    for ev in events:
-        bounds = [ev["IC"], ev["FootFlat"], ev["HeelOff"], ev["FC"]]
-        for j in range(3):
-            ax.axvspan(t[bounds[j]], t[bounds[j + 1]], color=ROCKER_COLORS[j],
-                       alpha=0.9, lw=0, zorder=0)
+# ---------------------------------------------------------------- tabellen
+rijen = []
+for sheet, (d, stappen) in resultaten.items():
+    for nr, s in enumerate(stappen, start=1):
+        ic, ff, ho, fc = s["IC"], s["FF"], s["HO"], s["FC"]
+        stance = (fc - ic) / FS
+        stride = (s["volgende_IC"] - ic) / FS if s["volgende_IC"] else np.nan
+        rijen.append({
+            "trial": sheet, "stap": nr,
+            "IC_s": d["tijd"][ic], "FC_s": d["tijd"][fc],
+            "IC_frame": int(d["frame"][ic]), "FC_frame": int(d["frame"][fc]),
+            "stance_s": stance, "stride_s": stride,
+            "stance_pct": 100 * stance / stride,
+            "stridelengte_m": (d["HEE_Y"][s["volgende_IC"]] - d["HEE_Y"][ic]) / 1000
+            if s["volgende_IC"] else np.nan,
+            "rocker1_pct": 100 * (ff - ic) / (fc - ic),
+            "rocker2_pct": 100 * (ho - ff) / (fc - ic),
+            "rocker3_pct": 100 * (fc - ho) / (fc - ic),
+            "voetvloer_IC": d["voet_vloer"][ic],
+            "voetvloer_FC": d["voet_vloer"][fc],
+            "enkel_IC": d["enkel"][ic],
+            "enkel_min_rocker1": d["enkel"][ic:ff + 10].min(),
+            "enkel_max_DF": d["enkel"][ic:fc].max(),
+            "enkel_max_PF": d["enkel"][ho:fc + 10].min(),
+        })
+tabel = pd.DataFrame(rijen)
+tabel.to_csv(OUT / "resultaten_per_stap.csv", index=False)
 
 
-def _rocker_legend_handles():
-    return [Patch(color=c, label=l) for c, l in zip(ROCKER_COLORS, ROCKER_LABELS)]
+# ---------------------------------------------------------------- figuren
+ROCKER_KLEUR = ["#fde0c5", "#d4ecd0", "#e3d4ec"]
 
 
-def plot_contacts(trials: dict, path: Path) -> None:
-    fig, axes = plt.subplots(3, 1, figsize=(10, 9), sharex=False)
-    for ax, (name, (df, events)) in zip(axes, trials.items()):
-        ax.plot(df["Time"], df["RHEE_Z"], color=COLORS["heel"], lw=1.5, label="RHEE (hiel)")
-        ax.plot(df["Time"], df["RTOE_Z"], color=COLORS["toe"], lw=1.5, label="RTOE (teen)")
-        t = df["Time"].to_numpy()
-        for k, ev in enumerate(events):
-            ax.plot(t[ev["IC"]], df["RHEE_Z"].iloc[ev["IC"]], "v", color="black",
-                    ms=7, label="IC" if k == 0 else None, zorder=5)
-            ax.plot(t[ev["FC"]], df["RTOE_Z"].iloc[ev["FC"]], "^", color="#2ca02c",
-                    ms=7, label="FC" if k == 0 else None, zorder=5)
-            ax.axvline(t[ev["IC"]], color="black", lw=0.6, ls="--", alpha=0.6)
-            ax.axvline(t[ev["FC"]], color="#2ca02c", lw=0.6, ls=":", alpha=0.8)
-        ax.set_title(f"Trial {name}", fontsize=10, loc="left")
-        ax.set_ylabel("Hoogte Z (mm)")
-        ax.set_xlim(t[0], t[-1])
-        ax.grid(alpha=0.25)
-    handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="upper center", ncols=4, fontsize=9, frameon=False)
-    axes[-1].set_xlabel("Tijd (s)")
-    fig.tight_layout(rect=(0, 0, 1, 0.965))
-    fig.savefig(path, dpi=200)
-    plt.close(fig)
-
-
-def plot_angle(trials: dict, column: str, ylabel: str, color: str, path: Path,
-               neg_label: str, pos_label: str) -> None:
-    fig, axes = plt.subplots(3, 1, figsize=(10, 9))
-    for ax, (name, (df, events)) in zip(axes, trials.items()):
-        _shade_rockers(ax, df, events)
-        ax.plot(df["Time"], df[column], color=color, lw=1.6, zorder=3)
-        ax.axhline(0, color="0.3", lw=0.8)
-        _mark_contacts(ax, df, events)
-        ax.set_title(f"Trial {name}", fontsize=10, loc="left")
+def figuur(kolom_of_markers, ylabel, bestand, rockers):
+    fig, assen = plt.subplots(3, 1, figsize=(10, 9))
+    for ax, (sheet, (d, stappen)) in zip(assen, resultaten.items()):
+        t = d["tijd"]
+        if rockers:  # gekleurde vlakken voor de 3 rockers
+            for s in stappen:
+                grenzen = [s["IC"], s["FF"], s["HO"], s["FC"]]
+                for i in range(3):
+                    ax.axvspan(t[grenzen[i]], t[grenzen[i + 1]], color=ROCKER_KLEUR[i], lw=0)
+        for kolom, label in kolom_of_markers:
+            ax.plot(t, d[kolom], lw=1.6, label=label)
+        for s in stappen:
+            ax.axvline(t[s["IC"]], color="black", ls="--", lw=1)
+            ax.axvline(t[s["FC"]], color="green", ls=":", lw=1.3)
+        ax.axhline(0, color="grey", lw=0.6) if rockers else None
+        ax.set_title(f"Trial {sheet}", loc="left", fontsize=10)
         ax.set_ylabel(ylabel)
-        ax.set_xlim(df["Time"].iloc[0], df["Time"].iloc[-1])
-        ax.grid(alpha=0.25, zorder=1)
-        ax.text(1.005, 0.98, pos_label, transform=ax.transAxes, fontsize=7,
-                va="top", rotation=90, color="0.35")
-        ax.text(1.005, 0.02, neg_label, transform=ax.transAxes, fontsize=7,
-                va="bottom", rotation=90, color="0.35")
-    handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles + _rocker_legend_handles(), labels + ROCKER_LABELS,
-               loc="upper center", ncols=5, fontsize=9, frameon=False)
-    axes[-1].set_xlabel("Tijd (s)")
-    fig.tight_layout(rect=(0, 0, 1, 0.965))
-    fig.savefig(path, dpi=200)
+        ax.set_xlim(t.iloc[0], t.iloc[-1])
+        ax.grid(alpha=0.25)
+
+    # legende bovenaan
+    extra = [plt.Line2D([], [], color="black", ls="--", label="IC"),
+             plt.Line2D([], [], color="green", ls=":", label="FC")]
+    if rockers:
+        extra += [plt.Rectangle((0, 0), 1, 1, color=c, label=l) for c, l in
+                  zip(ROCKER_KLEUR, ["1st rocker", "2nd rocker", "3rd rocker"])]
+    lijnen = assen[0].get_legend_handles_labels()[0] if len(kolom_of_markers) > 1 else []
+    fig.legend(handles=lijnen + extra, loc="upper center", ncols=6, frameon=False)
+    assen[-1].set_xlabel("Time (s)")
+    fig.tight_layout(rect=(0, 0, 1, 0.96))
+    fig.savefig(OUT / bestand, dpi=200)
     plt.close(fig)
 
 
-# --------------------------------------------------------------------------
-# Tabellen
-# --------------------------------------------------------------------------
-def tabulate(trials: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
-    ev_rows, val_rows = [], []
-    for name, (df, events) in trials.items():
-        t = df["Time"].to_numpy()
-        f = df["Frame"].to_numpy()
-        for k, ev in enumerate(events, start=1):
-            ic, ffl, ho, fc = ev["IC"], ev["FootFlat"], ev["HeelOff"], ev["FC"]
-            stance = fc - ic
-            stride = (ev["NextIC"] - ic) if ev["NextIC"] is not None else np.nan
-            ev_rows.append({
-                "Trial": name, "Stap": k,
-                "IC_frame": f[ic], "FC_frame": f[fc],
-                "IC_s": round(t[ic], 2), "FC_s": round(t[fc], 2),
-                "FootFlat_frame": f[ffl], "HeelOff_frame": f[ho],
-                "Stance_s": stance / FS,
-                "Stride_s": stride / FS,
-                "Stance_pct": 100 * stance / stride if stride == stride else np.nan,
-                "Rocker1_pct": 100 * (ffl - ic) / stance,
-                "Rocker2_pct": 100 * (ho - ffl) / stance,
-                "Rocker3_pct": 100 * (fc - ho) / stance,
-            })
-            seg = slice(ic, fc + 1)
-            ankle = df["Ankle"].to_numpy()
-            footf = df["FootFloor"].to_numpy()
-            # piek plantairflexie rond toe-off: zoek tot 10 frames na FC
-            pf_end = min(len(df), fc + 10)
-            val_rows.append({
-                "Trial": name, "Stap": k,
-                "FF_IC": footf[ic],
-                "FF_max_r1": footf[ic:ffl + 1].max(),
-                "FF_FC": footf[fc],
-                "Ankle_IC": ankle[ic],
-                "Ankle_min_r1": ankle[ic:ho + 1][: (ffl - ic) + 10].min(),
-                "Ankle_max_DF": ankle[seg].max(),
-                "Ankle_FC": ankle[fc],
-                "Ankle_max_PF": ankle[ho:pf_end].min(),
-            })
-    return pd.DataFrame(ev_rows), pd.DataFrame(val_rows)
-
-
-# --------------------------------------------------------------------------
-def run() -> dict:
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    standing = read_trial(STANDING_SHEET)
-    ref = static_reference(standing)
-
-    trials = {}
-    for sheet in TRIAL_SHEETS:
-        df = add_angles(read_trial(sheet), ref)
-        events = detect_events(df, ref)
-        df.to_csv(OUTPUT_DIR / f"{sheet}_angles.csv", index=False)
-        trials[sheet] = (df, events)
-
-    events_df, values_df = tabulate(trials)
-    events_df.to_csv(OUTPUT_DIR / "events.csv", index=False)
-    values_df.to_csv(OUTPUT_DIR / "stance_values.csv", index=False)
-
-    figs = {
-        "oef1": OUTPUT_DIR / "fig_oef1_contacten.png",
-        "oef2": OUTPUT_DIR / "fig_oef2_voet_vloer.png",
-        "oef3": OUTPUT_DIR / "fig_oef3_enkel.png",
-    }
-    plot_contacts(trials, figs["oef1"])
-    plot_angle(trials, "FootFloor", "Voet-vloerhoek (°)", COLORS["ff"], figs["oef2"],
-               neg_label="hiel omhoog", pos_label="tenen omhoog")
-    plot_angle(trials, "Ankle", "Enkelhoek (°)", COLORS["ankle"], figs["oef3"],
-               neg_label="plantairflexie", pos_label="dorsiflexie")
-
-    return {"ref": ref, "trials": trials, "events": events_df,
-            "values": values_df, "figs": figs}
-
+figuur([("HEE_Z", "heel marker (RHEE)"), ("TOE_Z", "toe marker (RTOE)")],
+       "Height (mm)", "fig_oef1_contacten.png", rockers=False)
+figuur([("voet_vloer", "foot-floor angle")], "Foot-floor angle (°)",
+       "fig_oef2_voet_vloer.png", rockers=True)
+figuur([("enkel", "ankle angle")], "Ankle angle (°)  DF + / PF −",
+       "fig_oef3_enkel.png", rockers=True)
 
 if __name__ == "__main__":
-    res = run()
-    pd.set_option("display.width", 200)
-    print("Statische referentie:", {k: round(v, 2) for k, v in res["ref"].items()})
-    print(res["events"].round(2).to_string(index=False))
-    print(res["values"].round(1).to_string(index=False))
+    print(f"Offset voetlijn in stand: {VOET_OFFSET:.1f} graden")
+    print(f"Tibialijn in stand: {TIBIA_STAND:.1f} graden")
+    print(tabel.round(2).to_string(index=False))
